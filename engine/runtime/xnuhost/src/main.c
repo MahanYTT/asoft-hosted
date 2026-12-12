@@ -535,11 +535,21 @@ static int boot(void)
   }
   if (bridge_block) {
 
-    // Bluetooth: the phone's controller through its HAL (hidl), or none (virtual). auto: hidl when the HAL is
-    // registered; the HAL itself is opened only when bluetoothd connects. (Not in overlay: the HAL is root's.)
-    bool hidl = bs.bluetooth && !strcmp(config.bluetooth, "hidl"), sim = !strcmp(config.bluetooth, "sim");
+    // Bluetooth: the phone's controller through its HAL (hidl or aidl), or none (virtual). auto: tries the port's
+    // HAL backend first (AIDL when bluetooth.hal=aidl, else HIDL then AIDL fallback for Android 15+ devices like the
+    // Galaxy S26 Ultra); the HAL itself is opened only when bluetoothd connects. (Not in overlay: the HAL is root's.)
+    bool hidl = bs.bluetooth && !strcmp(config.bluetooth, "hidl"), aidl = bs.bluetooth && !strcmp(config.bluetooth, "aidl"), sim = !strcmp(config.bluetooth, "sim");
     int hal = 0;
-    if (bs.bluetooth && !strcmp(config.bluetooth, "auto")) { hal = br_hci_hidl_probe(); hidl = hal > 0; }
+    if (bs.bluetooth && !strcmp(config.bluetooth, "auto")) {
+      const char *want_hal = br_port_text_or("bluetooth.hal", BR_SHAPE_SNAKE32, "hidl");
+      if (!strcmp(want_hal, "aidl")) {
+        aidl = br_hci_aidl_probe() > 0;
+      } else {
+        hal = br_hci_hidl_probe();
+        hidl = hal > 0;
+        if (!hidl) aidl = br_hci_aidl_probe() > 0;
+      }
+    }
     if (bs.haptics) haptic = bs.overlay ? br_haptic_open_publish(config.session) : br_haptic_open(NULL);
     if (!config.touch_sleep) setenv("ONEIOS_TSP_OFF", "0", 1);   // touch-sleep=0: the bridge reads this
     if (bs.brightness) {
@@ -574,7 +584,7 @@ static int boot(void)
     if (bs.thermal) touchboost = br_touchboost_open(NULL, (unsigned)config.touch_boost, 300);
     if (touchboost) xh_input_touch_frame = touch_frame;
     else if (bs.thermal && !config.touch_boost) LOGI("thermal: touch boost: off (touch-boost=0)");
-    br_bridge_config bridge = { .haptic = haptic, .hci_factory = hidl ? br_hci_open_hidl : sim ? br_hci_open_sim : NULL,
+    br_bridge_config bridge = { .haptic = haptic, .hci_factory = hidl ? br_hci_open_hidl : aidl ? br_hci_open_aidl : sim ? br_hci_open_sim : NULL,
                                 .brightness = brightness, .battery = battery, .thermal = thermal, .baseband = baseband_config(&machine) };
     bridge_dev = br_bridge_create(XL_BOARD_VIRTIO + ndev * XL_BOARD_VIRTIO_SIZE, XL_BOARD_VIRTIO_SPI + ndev, &bridge);
     bool have_bridge = bridge_dev != NULL;
@@ -582,7 +592,7 @@ static int boot(void)
     else machine.baseband = false;
     if (sim && have_bridge) bt_sim_on(&machine);
     else if (sim) LOGI("bluetooth: off: no bridge device for the stand-in controller's packets");
-    else if (hidl && have_bridge) {
+    else if ((hidl || aidl) && have_bridge) {
       // The phone's controller, H4 over the bridge. bluetoothd's encodings (24A446, read from the binary): 1 H4,
       // 2 H4DS, 3 H4BC, 10 virtual. Plain H4 is the one UniXNU carries to this bluetoothd over the same Skywalk UART
       // pipe (drivers/bluetooth/oneios_bt_sk.c); the boot argument bt-transport-override=N tries another.
@@ -593,10 +603,10 @@ static int boot(void)
       char made_up[300] = "";
       if (!address) snprintf(made_up, sizeof made_up, address_file ? " (made up: %s not read)" : " (made up: this phone has no address file)", address_file);
       if (!address) xl_machine_mac(&machine, 0, machine.bt_mac);
-      LOGI("bluetooth: on: the phone's controller through its HAL%s, address %02x:%02x:%02x:%02x:%02x:%02x%s; the HAL is opened when bluetoothd connects",
-           hal == 11 ? " 1.1" : hal == 10 ? " 1.0" : "", machine.bt_mac[0], machine.bt_mac[1], machine.bt_mac[2], machine.bt_mac[3],
-           machine.bt_mac[4], machine.bt_mac[5], made_up);
-    } else if (hidl) LOGI("bluetooth: off: no bridge device for the controller's packets");
+      LOGI("bluetooth: on: the phone's controller through its %sHAL%s, address %02x:%02x:%02x:%02x:%02x:%02x%s; the HAL is opened when bluetoothd connects",
+           aidl ? "AIDL " : "", aidl ? "" : hal == 11 ? " 1.1" : hal == 10 ? " 1.0" : "", machine.bt_mac[0], machine.bt_mac[1], machine.bt_mac[2],
+           machine.bt_mac[3], machine.bt_mac[4], machine.bt_mac[5], made_up);
+    } else if (hidl || aidl) LOGI("bluetooth: off: no bridge device for the controller's packets");
     else LOGI("bluetooth: off (%s): iOS gets no controller%s", config.bluetooth,
               !strcmp(config.bluetooth, "virtual") ? "; bluetooth=hidl in xnuhost.conf (or --bluetooth hidl) for the phone's" : "");
 

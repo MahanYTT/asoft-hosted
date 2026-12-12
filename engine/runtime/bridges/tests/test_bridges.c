@@ -1662,6 +1662,76 @@ static void test_port_modem(void)
   br_port_clear();
 }
 
+#include "../wifi/aidl.h"
+int br_hci_aidl_callback(uint32_t code, ab_reader *r, ab_parcel *reply, uint8_t *type, const uint8_t **packet, size_t *length, int32_t *status);
+
+static void test_bt_aidl(void)
+{
+  char svc[128];
+  br_port_clear();
+  CHECK(br_hci_aidl_service_name(svc, sizeof svc) == 0 && !strcmp(svc, "android.hardware.bluetooth.IBluetoothHci/default"));
+  port_text("bluetooth.hal=aidl\nbluetooth.hal_instance=qti\n");
+  CHECK(br_hci_aidl_service_name(svc, sizeof svc) == 0 && !strcmp(svc, "android.hardware.bluetooth.IBluetoothHci/qti"));
+  port_text("bluetooth.hal=\n");
+  CHECK(br_hci_aidl_service_name(svc, sizeof svc) == -ENOTSUP);
+  port_text("bluetooth.hal=aidl\nbluetooth.hal_instance=\n");
+  CHECK(br_hci_aidl_service_name(svc, sizeof svc) == -ENOTSUP);
+  br_port_clear();
+
+  ab_parcel req, rep;
+  ab_reader r;
+  uint8_t type = 0;
+  const uint8_t *pkt = NULL;
+  size_t len = 0;
+  int32_t status = -1;
+
+  // Standard AIDL transactions on IBluetoothHciCallbacks
+  ab_reader_init(&r, NULL, 0, NULL, 0);
+  CHECK(br_hci_aidl_callback(AB_GET_VERSION, &r, &rep, &type, &pkt, &len, &status) == 0 && type == 0);
+  ab_reader_init(&r, rep.data, rep.size, NULL, 0);
+  CHECK(ab_get_status(&r, NULL) == 0 && ab_get_i32(&r) == 1);
+
+  ab_reader_init(&r, NULL, 0, NULL, 0);
+  CHECK(br_hci_aidl_callback(AB_GET_HASH, &r, &rep, &type, &pkt, &len, &status) == 0);
+  ab_reader_init(&r, rep.data, rep.size, NULL, 0);
+  char hash[64] = "";
+  CHECK(ab_get_status(&r, NULL) == 0 && ab_get_string(&r, hash, sizeof hash) && !strcmp(hash, "f0eb2eb6d3b970cef8fb1b6e22c4ec39a4da5119"));
+
+  // initializationComplete(Status::SUCCESS = 0) -> code 3
+  ab_init(&req);
+  ab_put_token(&req, "android.hardware.bluetooth.IBluetoothHciCallbacks");
+  ab_put_i32(&req, 0);
+  ab_reader_init(&r, req.data, req.size, NULL, 0);
+  status = 99;
+  CHECK(br_hci_aidl_callback(3, &r, &rep, &type, &pkt, &len, &status) == 0 && type == 0 && status == 0);
+
+  // hciEventReceived(byte[]) -> code 2, H4 type 4
+  static const uint8_t ev[] = { 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00 };
+  ab_init(&req);
+  ab_put_token(&req, "android.hardware.bluetooth.IBluetoothHciCallbacks");
+  ab_put_bytes(&req, ev, sizeof ev);
+  ab_reader_init(&r, req.data, req.size, NULL, 0);
+  CHECK(br_hci_aidl_callback(2, &r, &rep, &type, &pkt, &len, &status) == 0 && type == 4 && len == sizeof ev && !memcmp(pkt, ev, sizeof ev));
+
+  // aclDataReceived (code 1 -> H4 2), isoDataReceived (code 4 -> H4 5), scoDataReceived (code 5 -> H4 3)
+  static const struct { uint32_t code; uint8_t h4; } data_cases[] = { { 1, 2 }, { 4, 5 }, { 5, 3 } };
+  static const uint8_t payload[] = { 0x01, 0x02, 0x03, 0x04 };
+  for (unsigned i = 0; i < 3; i++) {
+    ab_init(&req);
+    ab_put_token(&req, "android.hardware.bluetooth.IBluetoothHciCallbacks");
+    ab_put_bytes(&req, payload, sizeof payload);
+    ab_reader_init(&r, req.data, req.size, NULL, 0);
+    CHECK(br_hci_aidl_callback(data_cases[i].code, &r, &rep, &type, &pkt, &len, &status) == 0 && type == data_cases[i].h4 && len == sizeof payload);
+  }
+
+  // Wrong interface token rejected
+  ab_init(&req);
+  ab_put_token(&req, "android.hardware.bluetooth.Wrong");
+  ab_put_i32(&req, 0);
+  ab_reader_init(&r, req.data, req.size, NULL, 0);
+  CHECK(br_hci_aidl_callback(3, &r, &rep, &type, &pkt, &len, &status) == AB_BAD_TYPE);
+}
+
 int main(void)
 {
   char tmp[] = "/tmp/oneios-bridges-XXXXXX";
@@ -1686,6 +1756,7 @@ int main(void)
   test_net_device();
   test_snd_device();
   test_port_haptic_and_bt();
+  test_bt_aidl();
   test_port_wifi();
   test_port_modem();
   char cmd[300];

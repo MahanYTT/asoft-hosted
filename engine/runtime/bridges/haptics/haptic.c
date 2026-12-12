@@ -232,9 +232,15 @@ int br_haptic_find(const char *dev_dir, char *path, size_t size)
   return found;
 }
 
+typedef struct {
+  int fd;
+  bool sine_custom_len;
+} evdev_haptic;
+
 static int ff_upload(void *ctx, int id, unsigned length_ms, unsigned period_ms, unsigned magnitude)
 {
-  int fd = (int)(intptr_t)ctx;
+  evdev_haptic *e = ctx;
+  static short dummy_custom[2] = { 0, 0 };
   struct ff_effect effect;
   memset(&effect, 0, sizeof effect);
   effect.type = FF_PERIODIC;
@@ -243,7 +249,25 @@ static int ff_upload(void *ctx, int id, unsigned length_ms, unsigned period_ms, 
   effect.u.periodic.waveform = FF_SINE;
   effect.u.periodic.period = (unsigned short)period_ms;
   effect.u.periodic.magnitude = (short)magnitude;
-  if (ioctl(fd, EVIOCSFF, &effect) < 0) return -errno;
+  if (e->sine_custom_len) {
+    effect.u.periodic.custom_len = 2;
+    effect.u.periodic.custom_data = dummy_custom;
+  }
+  if (ioctl(e->fd, EVIOCSFF, &effect) < 0) {
+    // Samsung's kernel 6.12 vib_cs40l26.ko (Galaxy S26 Ultra) checks custom_len > 1 in cs40l26_upload_effect
+    // before checking waveform == FF_CUSTOM vs FF_SINE, even though FF_SINE ignores custom_data.
+    if (errno == EINVAL && !e->sine_custom_len) {
+      effect.id = (short)id;
+      effect.u.periodic.custom_len = 2;
+      effect.u.periodic.custom_data = dummy_custom;
+      if (ioctl(e->fd, EVIOCSFF, &effect) == 0) {
+        e->sine_custom_len = true;
+        br_log(1, "haptics: FF_SINE accepted with custom_len=2 (cs40l26 kernel 6.12 quirk)");
+        return effect.id;
+      }
+    }
+    return -errno;
+  }
   return effect.id;
 }
 
@@ -257,9 +281,9 @@ static int ff_event(int fd, unsigned code, int value)
   return write(fd, &event, sizeof event) == (ssize_t)sizeof event ? 0 : -errno;
 }
 
-static int ff_play(void *ctx, int id, bool on) { return ff_event((int)(intptr_t)ctx, (unsigned)id, on); }
-static int ff_gain(void *ctx, unsigned gain) { return ff_event((int)(intptr_t)ctx, FF_GAIN, (int)gain); }
-static void ff_close(void *ctx) { close((int)(intptr_t)ctx); }      // closing erases the file's effects
+static int ff_play(void *ctx, int id, bool on) { return ff_event(((evdev_haptic *)ctx)->fd, (unsigned)id, on); }
+static int ff_gain(void *ctx, unsigned gain) { return ff_event(((evdev_haptic *)ctx)->fd, FF_GAIN, (int)gain); }
+static void ff_close(void *ctx) { evdev_haptic *e = ctx; close(e->fd); free(e); }      // closing erases the file's effects
 
 static const br_haptic_backend evdev_backend = { .upload = ff_upload, .play = ff_play, .gain = ff_gain, .close = ff_close };
 
@@ -269,8 +293,11 @@ br_haptic *br_haptic_open(const char *dev_dir)
   if (br_haptic_find(dev_dir, node, sizeof node)) { br_log(0, "haptics: off: no force-feedback device with FF_PERIODIC + FF_SINE under %s", dev_dir ? dev_dir : "/dev/input"); return NULL; }
   int fd = open(node, O_RDWR | O_CLOEXEC);
   if (fd < 0) { br_log(0, "haptics: off: %s: %s", node, strerror(errno)); return NULL; }
-  br_haptic *h = br_haptic_open_backend(&evdev_backend, (void *)(intptr_t)fd);
-  if (!h) { close(fd); return NULL; }
+  evdev_haptic *e = calloc(1, sizeof *e);
+  if (!e) { close(fd); return NULL; }
+  e->fd = fd;
+  br_haptic *h = br_haptic_open_backend(&evdev_backend, e);
+  if (!h) { close(fd); free(e); return NULL; }
   br_log(1, "haptics: on: %s (sine effects, period %u..%u ms, level %u..%u)", node, PERIOD_MIN_MS, PERIOD_MAX_MS, LEVEL_FLOOR, LEVEL_MAX);
   return h;
 }

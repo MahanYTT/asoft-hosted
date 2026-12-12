@@ -245,7 +245,7 @@ void br_hostcap_apply(br_hostcap *h, const br_thermal_state *state)
 
 // ---- the touch boost (thermal.h) ------------------------------------------------------------------
 struct br_touchboost {
-  struct { node min; uint32_t floor; unsigned id; } pol[HC_POLICIES];
+  struct { node min; char max_path[256]; uint32_t floor; unsigned id; } pol[HC_POLICIES];
   unsigned npol, pct, hold_ms;
   pthread_t thread;
   pthread_mutex_t lock;
@@ -259,7 +259,15 @@ static int64_t tb_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, 
 
 static void tb_write(br_touchboost *b, bool on)
 {
-  for (unsigned i = 0; i < b->npol; i++) put(&b->pol[i].min, on ? (long)b->pol[i].floor : b->pol[i].min.restore, on ? "touch boost" : "touch boost end");
+  for (unsigned i = 0; i < b->npol; i++) {
+    long target = on ? (long)b->pol[i].floor : b->pol[i].min.restore;
+    // Never ask scaling_min_freq for more than the policy's active scaling_max_freq (hostcap may have capped it).
+    long cap = 0;
+    if (on && b->pol[i].max_path[0] && read_long(b->pol[i].max_path, &cap) && cap > 0 && target > cap)
+      target = cap;
+    if (target < b->pol[i].min.restore) target = b->pol[i].min.restore;
+    put(&b->pol[i].min, target, on ? "touch boost" : "touch boost end");
+  }
 }
 
 static void *tb_main(void *arg)
@@ -315,6 +323,7 @@ br_touchboost *br_touchboost_open(const char *root, unsigned pct, unsigned hold_
     snprintf(rel, sizeof rel, "/sys/devices/system/cpu/cpufreq/policy%u/scaling_min_freq", h->pol[i].id);
     node_open(&b->pol[b->npol].min, root, rel);
     if (!b->pol[b->npol].min.present) continue;
+    snprintf(b->pol[b->npol].max_path, sizeof b->pol[b->npol].max_path, "%s/sys/devices/system/cpu/cpufreq/policy%u/scaling_max_freq", root, h->pol[i].id);
     b->pol[b->npol].floor = clock_for(&h->pol[i], pct);
     b->pol[b->npol].id = h->pol[i].id;
     if (used < sizeof line)

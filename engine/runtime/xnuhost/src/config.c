@@ -198,7 +198,7 @@ int xh_config_set(xh_config *c, const char *key, const char *value)
   else if (!strcmp(key, "battery-dir")) return copy(c->battery_dir, sizeof c->battery_dir, value);
   else if (!strcmp(key, "baseband")) { ok = !strcmp(value, "auto") || !strcmp(value, "off") || !strcmp(value, "sim"); if (ok) strcpy(c->baseband, value); }
   else if (!strcmp(key, "baseband-trace")) return copy(c->baseband_trace, sizeof c->baseband_trace, value);
-  else if (!strcmp(key, "bluetooth")) { ok = !strcmp(value, "auto") || !strcmp(value, "virtual") || !strcmp(value, "hidl") || !strcmp(value, "sim"); if (ok) strcpy(c->bluetooth, value); }
+  else if (!strcmp(key, "bluetooth")) { ok = !strcmp(value, "auto") || !strcmp(value, "virtual") || !strcmp(value, "hidl") || !strcmp(value, "aidl") || !strcmp(value, "sim"); if (ok) strcpy(c->bluetooth, value); }
   else if (!strcmp(key, "legacy-boot-args")) return flag(value, &c->legacy_boot_args);
   else if (!strcmp(key, "setway-skip")) { bool on; if (flag(value, &on)) return -1; c->setway_skip = on; }
   else if (!strcmp(key, "display-fps")) { bool on; if (flag(value, &on)) return -1; c->display_fps = on; }
@@ -342,7 +342,7 @@ static int overlay_check(xh_config *c)
     return -1;
   }
   if (!strcmp(c->baseband, "auto")) { fprintf(stderr, "xnuhost: baseband=auto needs root (the modem over QRTR): not in --mode overlay\n"); return -1; }
-  if (!strcmp(c->bluetooth, "hidl")) { fprintf(stderr, "xnuhost: bluetooth=hidl needs root (the HAL over /dev/hwbinder): not in --mode overlay\n"); return -1; }
+  if (!strcmp(c->bluetooth, "hidl") || !strcmp(c->bluetooth, "aidl")) { fprintf(stderr, "xnuhost: bluetooth=%s needs root (the HAL over binder): not in --mode overlay\n", c->bluetooth); return -1; }
   return 0;
 }
 

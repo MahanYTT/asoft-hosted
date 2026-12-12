@@ -1227,6 +1227,18 @@ static void test_touchboost(void)
   br_touchboost_close(b);
   CHECK(hcget(P0 "scaling_min_freq") == 384000 && hcget(P6 "scaling_min_freq") == 480000);
   CHECK(strstr(heat_log.last, "touch boost: off: 2 boosts for 27 touch frames"));
+  // when hostcap lowers scaling_max_freq below the touch-boost floor, touch boost clamps to scaling_max_freq
+  hcput(P0 "scaling_max_freq", "1555200\n");
+  hcput(P6 "scaling_max_freq", "2150400\n");
+  b = br_touchboost_open(hc, 60, 150);
+  CHECK(b != NULL);
+  br_touchboost_kick(b);
+  wait_ms(30);
+  CHECK(hcget(P0 "scaling_min_freq") == 1555200 && hcget(P6 "scaling_min_freq") == 2150400);
+  br_touchboost_close(b);
+  CHECK(hcget(P0 "scaling_min_freq") == 384000 && hcget(P6 "scaling_min_freq") == 480000);
+  hcput(P0 "scaling_max_freq", "3532800\n");
+  hcput(P6 "scaling_max_freq", "4473600\n");
   br_touchboost_kick(NULL);
   br_touchboost_close(NULL);
   // no scaling_min_freq anywhere: nothing to boost

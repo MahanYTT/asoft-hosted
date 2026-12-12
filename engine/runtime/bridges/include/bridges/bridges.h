@@ -193,6 +193,9 @@ bool    br_hci_packet_ok(uint8_t type, const uint8_t *packet, size_t length);
 // Two threads: one answers the HAL's callbacks, one makes the calls (br_hci_send only queues, up to
 // 512 packets). ONEIOS_HWBINDER names another binder device than /dev/hwbinder (the PC test).
 br_hci *br_hci_open_hidl(br_hci_rx_fn rx, br_hci_state_fn state, void *ctx);
+// The phone's AIDL HAL: android.hardware.bluetooth.IBluetoothHci/default over /dev/binder
+// (bt/hci_aidl.c; Android 15+ devices such as the Galaxy S26 Ultra). Needs root.
+br_hci *br_hci_open_aidl(br_hci_rx_fn rx, br_hci_state_fn state, void *ctx);
 // A stand-in controller (bt/hci_sim.c, bluetooth=sim): answers every command as a 5.4 controller does, vendor
 // commands with Unknown HCI Command, and an LE scan with one made-up device; data goes nowhere. For a boot with no
 // phone (the PC). br_hci_sim_set_address sets the address it reports (display order) before the first open.
@@ -201,6 +204,10 @@ void    br_hci_sim_set_address(const uint8_t address[6]);
 // Asks hwservicemanager for the HAL once and lets it go: 11 (1.1) or 10 (1.0) when it is registered and
 // this domain may find it, else -errno (-ENODEV: no binder device). Logs why when it is not found.
 int     br_hci_hidl_probe(void);
+// Asks servicemanager for android.hardware.bluetooth.IBluetoothHci/<instance>: 1 when registered, else -errno.
+int     br_hci_aidl_probe(void);
+// Service name for the AIDL HAL (android.hardware.bluetooth.IBluetoothHci/<instance>). 0 or -errno.
+int     br_hci_aidl_service_name(char *out, size_t size);
 // The HIDL names it asks hwservicemanager for (android.hardware.bluetooth@1.1::IBluetoothHci first, unless the port's bluetooth.hidl_max
 // is 1.0, then @1.0::IBluetoothHci) and their instance (the port's bluetooth.hal_instance, else "default"). 0: the port rules the HAL out.
 unsigned br_hci_hidl_names(const char *names[2], const char **instance);

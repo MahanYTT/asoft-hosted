@@ -78,9 +78,16 @@ static int bt(void)
   uint8_t address[6];
   if (!br_bt_address("/mnt/vendor/efs/bluetooth/bt_addr", address)) printf("address file: %02x:%02x:%02x:%02x:%02x:%02x\n", address[0], address[1], address[2], address[3], address[4], address[5]);
   int hal = br_hci_hidl_probe();
-  if (hal < 0) { printf("no Bluetooth HAL found (%d)\n", hal); return 1; }
-  printf("HAL %s registered\n", hal == 11 ? "1.1" : "1.0");
-  br_hci *h = br_hci_open_hidl(bt_rx, bt_changed, NULL);
+  bool use_aidl = false;
+  if (hal > 0) {
+    printf("HAL %s (HIDL) registered\n", hal == 11 ? "1.1" : "1.0");
+  } else {
+    int aidl = br_hci_aidl_probe();
+    if (aidl <= 0) { printf("no Bluetooth HAL found (HIDL %d, AIDL %d)\n", hal, aidl); return 1; }
+    use_aidl = true;
+    printf("HAL AIDL registered\n");
+  }
+  br_hci *h = use_aidl ? br_hci_open_aidl(bt_rx, bt_changed, NULL) : br_hci_open_hidl(bt_rx, bt_changed, NULL);
   if (!h || br_hci_open(h)) return 1;
   for (unsigned i = 0; i < 200 && bt_state < 1; i++) usleep(100000);      // the firmware download takes seconds
   if (bt_state != 1) { printf("the HAL did not become ready (state %d)\n", bt_state); return 1; }

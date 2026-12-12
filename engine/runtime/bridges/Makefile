@@ -20,7 +20,7 @@ WIFI := wifi/frames wifi/station wifi/wlan wifi/sim wifi/aidl_parcel wifi/aidl_b
 QMI := qmi/qmi_core qmi/qmi_msgs qmi/qmi_sim qmi/qmi_actions qmi/netcfg qmi/sms_pdu
 QMUXP := qmi/qmux_proxy
 BBAND := baseband/baseband baseband/sim baseband/celldata baseband/callaudio
-CORE := cpu/topology port/port publish/publish haptics/haptic net/net bt/hci bt/hci_sim bt/hidl_parcel bt/hci_hidl audio/backend brightness/brightness battery/battery thermal/thermal thermal/hostcap $(WIFI) $(QMI)
+CORE := cpu/topology port/port publish/publish haptics/haptic net/net bt/hci bt/hci_sim bt/hidl_parcel bt/hci_hidl bt/hci_aidl audio/backend brightness/brightness battery/battery thermal/thermal thermal/hostcap $(WIFI) $(QMI)
 DEVICES := devices/bridge_dev devices/virtio_net devices/virtio_snd user/user_net
 # wifi=user (user/user_net.c): user-mode NAT with libslirp. The NDK build of libslirp + glib is made by user/deps/build-deps.sh into SLIRP
 # (default /root/asoft-rootless/slirp-deps/prefix); without it user_net.c compiles to a stub that says so (BR_NO_SLIRP) and xnuhost has no
